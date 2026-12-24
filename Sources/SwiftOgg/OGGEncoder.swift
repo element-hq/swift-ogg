@@ -36,21 +36,23 @@ public class OGGEncoder {
     private let frameSize: Int32           // number of pcm frames to encode in an opus frame (20ms)
     private let maxFrameSize: Int32 = 3832 // maximum size of an opus frame
     private let opusRate: Int32            // desired sample rate of the opus audio
+    private var bitrate: Int32?            // optional bitrate (nil = libopus default)
     private let pcmBytesPerFrame: UInt32   // bytes per frame in the pcm audio
     private var pcmCache = Data()          // cache for pcm audio that is too short to encode
     private var oggCache = Data()          // cache for ogg stream
 
-    public convenience init(format: AudioStreamBasicDescription, opusRate: Int32, application: Application) throws {
+    public convenience init(format: AudioStreamBasicDescription, opusRate: Int32, application: Application, bitrate: Int32? = nil) throws {
         try self.init(
             pcmRate: Int32(format.mSampleRate),
             pcmChannels: Int32(format.mChannelsPerFrame),
             pcmBytesPerFrame: format.mBytesPerFrame,
             opusRate: opusRate,
-            application: application
+            application: application,
+            bitrate: bitrate
         )
     }
 
-    public init(pcmRate: Int32, pcmChannels: Int32, pcmBytesPerFrame: UInt32, opusRate: Int32, application: Application) throws {
+    public init(pcmRate: Int32, pcmChannels: Int32, pcmBytesPerFrame: UInt32, opusRate: Int32, application: Application, bitrate: Int32? = nil) throws {
         // avoid resampling
         guard pcmRate == opusRate else {
             print("Resampling is not supported. Please ensure that the PCM and Opus sample rates match.")
@@ -62,6 +64,7 @@ public class OGGEncoder {
         self.packetNumber = 0
         self.frameSize = Int32(960 / (48000 / opusRate))
         self.opusRate = opusRate
+        self.bitrate = bitrate
         self.pcmBytesPerFrame = pcmBytesPerFrame
         self.pcmCache = Data()
 
@@ -80,6 +83,14 @@ public class OGGEncoder {
         encoder = opus_encoder_create(opusRate, pcmChannels, application.rawValue, &status)
         guard let error = OpusError(rawValue: status) else { throw OpusError.internalError }
         guard error == .okay else { throw error }
+
+        // set bitrate if provided
+        if let bitrate = bitrate {
+            let status = opus_encoder_ctl(encoder, OPUS_SET_BITRATE, bitrate)
+            guard status == OPUS_OK else {
+                throw OpusError.internalError
+            }
+        }
 
         // add opus headers to ogg stream
         try addOpusHeader(channels: UInt8(pcmChannels), rate: UInt32(pcmRate))
